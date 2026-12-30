@@ -613,8 +613,7 @@ let accumulator = 0, lastTs = 0;
 
 // ---- Board ------------------------------------------------------------------
 // ---- Board: 1-1-style variant -------------------------------------------------
-// Approximation of the reference video's level 1-1 board from the research notes in
-// ~/workspace/research_notes/peggle-1-1-physics-20261123-0550/report.md:
+// Approximation of a reference level 1-1 board, from research notes:
 // 8 staggered rows, row totals 11, 11, 10, 9, 6, 7, 6, 8 (= 68 pegs counted at
 // 0:12 in the reference video, after shot 1). Main cluster left-centre, tapering
 // toward the bottom, plus an isolated 3-peg cluster top-right in rows 1-4,
@@ -1200,7 +1199,7 @@ function registerHit(peg, srcBall) {
     SETTINGS.ballRadius = 6;
     addFloater(peg.x, peg.y - 24, 'SHRUNK!', '#2bff88', 18);
   }
-  // Enemy HP (Peglin-style): enemy pegs survive hits until HP 0.
+  // Enemy HP: enemy pegs survive hits until HP 0.
   const isEnemy = peg.role && ['gunner','breeder','guard','needle','bomber',
     'leech','climber','seeker','mortar','crossfire','aegis','weaver',
     'core','familiar','sniper'].indexOf(peg.role) >= 0;
