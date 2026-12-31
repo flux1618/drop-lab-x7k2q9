@@ -78,6 +78,9 @@
     justify-content: space-between; padding: 0 16px; border: 1px solid rgba(53,182,255,.45);
     background: rgba(2,6,20,.85); font-size: 14px; letter-spacing: .1em; }
   .statRow b { color: #ffe600; }
+  .shakeRange { flex: 1 1 0; min-width: 0; height: 40px; margin: 0 14px;
+    accent-color: #2456ff; }
+  .shakeVal { flex: 0 0 56px; text-align: right; color: #fff; }
   .labRow { width: 460px; height: 38px; flex: 0 0 auto; display: flex; align-items: center;
     justify-content: space-between; padding: 0 8px 0 18px; border: 1px solid rgba(53,182,255,.45);
     background: rgba(2,6,20,.85); font-size: 14px; letter-spacing: .1em; }
@@ -1227,6 +1230,48 @@ function spawnBurst(x, y, color, n, speed, dirAngle, spread) {
 function spawnRing(x, y, color) {
   rings.push({ x: x, y: y, r: 8, maxR: 130, life: 0.55, maxLife: 0.55, color: color });
 }
+// Enemy bullets: life is wall bounces (no timer). Darkening + trail colour
+// key off the fraction of that life left, using the real life formula.
+function bulletLife() {
+  return hasJoker('ceasefire') ? 3 :
+    HIVE.bulletWallLife + Math.min(2, ((run && run.act) || 1) - 1);
+}
+function bulletRGB(wallBounces) {
+  const k = Math.max(0, Math.min(1, (bulletLife() - (wallBounces || 0)) / bulletLife()));
+  return { k: k,
+    r: Math.round(92 + (255 - 92) * k),
+    g: Math.round(10 + (34 - 10) * k),
+    b: Math.round(24 + (68 - 24) * k) };
+}
+// Enemy streak particles: white-hot fresh, cooling orange -> red -> maroon,
+// brightness decaying as energy^1.5. Fixed scheme: exempt from the rainbow
+// iridescence + hit-glow gating that ball hits use.
+function enemyStreakRGB(energy, bulletK) {
+  const e = Math.max(0, Math.min(1, energy)) * (0.35 + 0.65 * bulletK);
+  const stops = [[92,10,24],[255,34,68],[255,138,30],[255,244,214]];
+  const x = e * 3, i = Math.min(2, Math.floor(x)), f = x - i;
+  return {
+    r: Math.round(stops[i][0] + (stops[i+1][0] - stops[i][0]) * f),
+    g: Math.round(stops[i][1] + (stops[i+1][1] - stops[i][1]) * f),
+    b: Math.round(stops[i][2] + (stops[i+1][2] - stops[i][2]) * f),
+    brightness: Math.pow(e, 1.5) };
+}
+function spawnEnemyStreak(x, y, vx, vy, life, size, bulletK) {
+  if (particles.length >= FX.particleCap) return;
+  particles.push({ x: x, y: y, vx: vx, vy: vy, life: life, maxLife: life,
+    size: size, drag: 2.2, grav: 0, kind: 'streak', bulletK: bulletK });
+}
+function spawnEnemyBurst(x, y, n, bulletK) {
+  const count = Math.round(n * SETTINGS.particleAmount);
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, roll = Math.random();
+    let sp, life, size;
+    if (roll < 0.18) { sp = 380 + Math.random() * 340; life = 0.4 + Math.random() * 0.5; size = 2.2; }
+    else if (roll < 0.74) { sp = 160 + Math.random() * 260; life = 0.7 + Math.random() * 0.9; size = 2.8; }
+    else { sp = 40 + Math.random() * 110; life = 1.2 + Math.random() * 1.4; size = 2.0; }
+    spawnEnemyStreak(x, y, Math.cos(a) * sp, Math.sin(a) * sp, life, size, bulletK);
+  }
+}
 function addFloater(x, y, text, color, size) {
   floaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 15, life: 0.9, maxLife: 0.9 });
 }
@@ -1296,7 +1341,7 @@ function fireworkSplit(peg, src, count) {
   spawnBurst(peg.x, peg.y, '#ff2bd6', 18, 320);
   spawnBurst(peg.x, peg.y, '#ffffff', 14, 280);
   addFloater(peg.x, peg.y - 26, 'SPLIT x' + count + '!', '#2bff88', 24);
-  if (typeof prefs === 'undefined' || prefs.shake) shake = Math.max(shake, 6);
+  if (typeof prefs === 'undefined' || prefs.shakePx > 0) shake = Math.max(shake, 6);
   if (typeof prefs === 'undefined' || prefs.flash) pulse = Math.max(pulse, 0.85);
   hitStop = Math.max(hitStop, 0.04);
 }
@@ -1469,7 +1514,7 @@ function registerHit(peg, srcBall) {
       sfxCombo(newMult);
       const grand = newMult >= 10;
       if (prefs.flash) pulse = 1;
-      if (prefs.shake) shake = Math.max(shake, grand ? 4 + newMult / 2 : 4);
+      if (prefs.shakePx > 0) shake = Math.max(shake, grand ? 4 + newMult / 2 : 4);
       hitStop = grand ? 0.09 : 0.05;
       if (grand) {
         spawnRing(peg.x, peg.y, '#ffe600');
@@ -1952,7 +1997,7 @@ function breedBud() {
       .concat(dirs);
     for (let i = 0; i < spots.length; i++) {
       const x = br.x + spots[i][0], y = br.y + spots[i][1];
-      if (y < 135 || x < 70 || x > 730 || y > 520) continue;
+      if (y < 150 || x < 110 || x > 1170 || y > 655) continue;
       let ok = true;
       for (let j = 0; j < pegs.length; j++) {
         const q = pegs[j];
@@ -2095,7 +2140,7 @@ function updateMissiles(dt) {
     }
   });
   missiles = missiles.filter(function (m) {
-    return m.age < 4 && m.x > 40 && m.x < 760 && m.y > 20 && m.y < 590; });
+    return m.age < 4 && m.x > 70 && m.x < 1210 && m.y > 66 && m.y < 698; });
 }
 
 let enemyTimers = {};
@@ -2317,10 +2362,10 @@ function updateHive(dt, realDt) {
     // Two substeps so a bullet cannot tunnel through a peg.
     for (let step = 0; step < 2; step++) {
       b.x += b.vx * dt / 2; b.y += b.vy * dt / 2;
-      if (b.x < 62) { b.x = 62; b.vx = Math.abs(b.vx); b.wallBounces = (b.wallBounces || 0) + 1; }
-      if (b.x > 738) { b.x = 738; b.vx = -Math.abs(b.vx); b.wallBounces = (b.wallBounces || 0) + 1; }
-      if (b.y < 30) { b.y = 30; b.vy = Math.abs(b.vy); b.wallBounces = (b.wallBounces || 0) + 1; }
-      if (b.y > 586) { b.y = 586; b.vy = -Math.abs(b.vy); b.wallBounces = (b.wallBounces || 0) + 1; }
+      if (b.x < 90) { b.x = 90; b.vx = Math.abs(b.vx); b.wallBounces = (b.wallBounces || 0) + 1; }
+      if (b.x > 1190) { b.x = 1190; b.vx = -Math.abs(b.vx); b.wallBounces = (b.wallBounces || 0) + 1; }
+      if (b.y < 86) { b.y = 86; b.vy = Math.abs(b.vy); b.wallBounces = (b.wallBounces || 0) + 1; }
+      if (b.y > 678) { b.y = 678; b.vy = -Math.abs(b.vy); b.wallBounces = (b.wallBounces || 0) + 1; }
       for (let i = 0; i < pegs.length; i++) {
         const p = pegs[i];
         if (p.removed || p.id === b.srcId && b.age < 0.25) continue;
@@ -2345,11 +2390,26 @@ function updateHive(dt, realDt) {
       }
     }
   });
+  // STRONG red streak trail: emission thins as bullet count rises so the
+  // 150-bullet cap cannot flood the particle budget.
+  bullets.forEach(function (b) {
+    b.emit = (b.emit || 0) - dt;
+    if (b.emit > 0 || particles.length > 6500) return;
+    b.emit = 0.014 * Math.max(1, bullets.length / 60) /
+      Math.max(0.25, SETTINGS.particleAmount);
+    const sp = Math.hypot(b.vx, b.vy) || 1;
+    const inherit = 0.1 + Math.random() * 0.35;
+    const jitter = (Math.random() - 0.5) * 36;
+    spawnEnemyStreak(b.x, b.y,
+      b.vx * inherit + (-b.vy / sp) * jitter,
+      b.vy * inherit + (b.vx / sp) * jitter,
+      0.85 * (0.7 + Math.random() * 0.6),
+      2.6 * (0.75 + Math.random() * 0.5),
+      bulletRGB(b.wallBounces).k);
+  });
   bullets = bullets.filter(function (b) {
     // Only wall bounces expire bullets (peg bounces don't count, no timer).
-    const life = hasJoker('ceasefire') ? 3 :
-      HIVE.bulletWallLife + Math.min(2, ((run && run.act) || 1) - 1);
-    return (b.wallBounces || 0) < life;
+    return (b.wallBounces || 0) < bulletLife();
   });
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
@@ -2363,6 +2423,8 @@ function updateHive(dt, realDt) {
         b.vx = (b.x - ship.x) / dd * 220; b.vy = (b.y - ship.y) / dd * 220;
         b.skimmed = true;
         spawnRing(ship.x, ship.y, '#35b6ff');
+        spawnEnemyBurst(ship.x, ship.y, 18, 1);
+        shake = Math.max(shake, 8); // deflect: 1/3 of hull-hit shake
         addFloater(ship.x, ship.y - 30, 'DEFLECTED!', '#35b6ff', 20);
         tone(1175, 0.16, 'square', 0.16, 0, 1760, 3600);
         if (hasJoker('glass')) { bullets = []; focus = HIVE.focusMax; }
@@ -2372,7 +2434,8 @@ function updateHive(dt, realDt) {
       hull -= 1; invulnTimer = HIVE.invulnTime;
       bullets = bullets.filter(function (q) {
         return Math.hypot(q.x - ship.x, q.y - ship.y) > HIVE.hitClearRadius; });
-      shake = Math.max(shake, 8); flashFx = Math.max(flashFx, 0.6);
+      shake = Math.max(shake, 24); flashFx = Math.max(flashFx, 0.6);
+      spawnEnemyBurst(ship.x, ship.y, 90, 1);
       addFloater(ship.x, ship.y - 30, 'HULL ' + hull, HIVE.bulletColor, 22);
       tone(140, 0.35, 'sawtooth', 0.25, 0, 70, 900);
       if (hull <= 0) { endRun(false); }
@@ -2400,7 +2463,7 @@ function updateHive(dt, realDt) {
           }
           if (hasJoker('bulleteater'))
             focus = Math.min(HIVE.focusMax, focus + 2);
-          spawnBurst(b.x, b.y, HIVE.bulletColor, 4, 140);
+          spawnEnemyBurst(b.x, b.y, 10, bulletRGB(b.wallBounces).k);
           return false;
         }
       }
@@ -2504,7 +2567,7 @@ function update(realDt) {
   shapesFx = shapesFx.filter(function (sh) { return sh.life > 0; });
   flashFx = Math.max(0, flashFx - realDt * 3.2);
   // Camera feel.
-  shake = Math.max(0, shake - realDt * 22);
+  shake = Math.max(0, shake - realDt * Math.max(22, shake * 1.8));
   pulse = Math.max(0, pulse - realDt * 1.8);
   zoom += (zoomTarget - zoom) * Math.min(1, realDt * 5);
   // When not zoomed, ease the zoom anchor back to screen centre so the
@@ -2690,7 +2753,9 @@ function draw() {
   if (loadedImages.background) ctx.drawImage(loadedImages.background, 0, 0, W, H);
   else drawGrid();
   // Camera: shake + finale zoom toward the ball.
-  const shx = (Math.random() - 0.5) * shake, shy = (Math.random() - 0.5) * shake;
+  const shakeScale = (typeof prefs !== 'undefined' ? prefs.shakePx : 24) / 24;
+  const shx = (Math.random() - 0.5) * shake * shakeScale;
+  const shy = (Math.random() - 0.5) * shake * shakeScale;
   ctx.translate(W / 2 + shx, H / 2 + shy);
   ctx.scale(zoom, zoom);
   ctx.translate(-zoomCenter.x, -zoomCenter.y);
@@ -2710,6 +2775,25 @@ function draw() {
   });
   ctx.lineCap = 'round';
   particles.forEach(function (pt) {
+    if (pt.kind === 'streak') {
+      const energy = Math.max(0, pt.life / pt.maxLife);
+      const c = enemyStreakRGB(energy, pt.bulletK);
+      const a = c.brightness;
+      if (a <= 0.01) return;
+      const spd = Math.hypot(pt.vx, pt.vy);
+      const len = Math.max(3, Math.min(20, spd * 0.05)) * (0.35 + 0.65 * energy);
+      const ux = spd > 1 ? pt.vx / spd : 1, uy = spd > 1 ? pt.vy / spd : 0;
+      const col = 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',';
+      ctx.beginPath();
+      ctx.moveTo(pt.x - ux * len, pt.y - uy * len); ctx.lineTo(pt.x, pt.y);
+      ctx.strokeStyle = col + (a * 0.28) + ')';
+      ctx.lineWidth = pt.size * 2.6 * (0.4 + 0.6 * energy); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pt.x - ux * len, pt.y - uy * len); ctx.lineTo(pt.x, pt.y);
+      ctx.strokeStyle = col + a + ')';
+      ctx.lineWidth = Math.max(0.7, pt.size * (0.35 + 0.65 * energy)); ctx.stroke();
+      return;
+    }
     const lifeK = Math.max(0, pt.life / pt.maxLife);
     const sp = Math.hypot(pt.vx, pt.vy);
     // Streak length follows speed: fast = filament, slow = pinpoint.
@@ -2848,13 +2932,17 @@ function draw() {
   // Enemy bullets above pegs: exclusive colour, white core.
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   bullets.forEach(function (b) {
+    // Darker + weaker glow/core as wall bounces run out.
+    const c = bulletRGB(b.wallBounces);
+    const col = 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
     ctx.save();
-    ctx.globalAlpha = (b.wallBounces || 0) >= 5 ? 0.55 : 1; // dim near expiry
     ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, Math.PI * 2);
-    ctx.fillStyle = HIVE.bulletColor; ctx.shadowColor = HIVE.bulletColor; ctx.shadowBlur = 14;
+    ctx.fillStyle = col; ctx.shadowColor = col;
+    ctx.shadowBlur = 4 + 10 * c.k;
     ctx.fill();
     ctx.beginPath(); ctx.arc(b.x, b.y, 2, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff'; ctx.shadowBlur = 8; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.25 + 0.75 * c.k) + ')';
+    ctx.shadowBlur = 8 * c.k; ctx.fill();
     ctx.restore();
   });
   ctx.restore();
@@ -3497,10 +3585,16 @@ function ensureMeta() {
 }
 ensureMeta();
 function saveMeta() { ensureMeta(); try { localStorage.setItem('droplab-meta', JSON.stringify(meta)); } catch (e) {} }
-const prefs = { shake: true, flash: true, music: true, numbers: true };
+const prefs = { shakePx: 24, flash: true, music: true, numbers: true };
 try {
   if (localStorage.getItem('droplab-music') === 'off') prefs.music = false;
+  const savedShake = Number(localStorage.getItem('droplab-shake'));
+  if (localStorage.getItem('droplab-shake') !== null &&
+      savedShake >= 0 && savedShake <= 40) prefs.shakePx = savedShake;
 } catch (e) {}
+function saveShakePref() {
+  try { localStorage.setItem('droplab-shake', String(prefs.shakePx)); } catch (e) {}
+}
 function toggleMusic() {
   prefs.music = !prefs.music;
   try { localStorage.setItem('droplab-music', prefs.music ? 'on' : 'off'); } catch (e) {}
@@ -4489,7 +4583,22 @@ function showScreen(name) {
     host.appendChild(btn('BACK', function () { showScreen('title'); }));
   } else if (name === 'settings') {
     host.appendChild(el('div', 'screenTitle', 'SETTINGS'));
-    [['shake', 'SHAKE'], ['flash', 'FLASH'], ['music', 'MUSIC'], ['numbers', 'NUMBERS']].forEach(function (pair) {
+    const shakeRow = el('div', 'statRow');
+    shakeRow.appendChild(el('span', '', 'SHAKE'));
+    const shakeRange = el('input', 'shakeRange');
+    shakeRange.type = 'range'; shakeRange.min = '0'; shakeRange.max = '40';
+    shakeRange.step = '1'; shakeRange.value = String(prefs.shakePx);
+    const shakeVal = el('span', 'shakeVal', prefs.shakePx + 'px');
+    shakeRange.addEventListener('input', function () {
+      prefs.shakePx = Number(shakeRange.value);
+      shakeVal.textContent = prefs.shakePx + 'px';
+      saveShakePref();
+      shake = Math.max(shake, 24); // preview at the chosen magnitude
+    });
+    shakeRow.appendChild(shakeRange);
+    shakeRow.appendChild(shakeVal);
+    host.appendChild(shakeRow);
+    [['flash', 'FLASH'], ['music', 'MUSIC'], ['numbers', 'NUMBERS']].forEach(function (pair) {
       const r = el('div', 'statRow');
       r.appendChild(el('span', '', pair[1]));
       const t = btn(prefs[pair[0]] ? 'ON' : 'OFF', function () {
