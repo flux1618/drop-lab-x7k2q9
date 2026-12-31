@@ -1,3 +1,3 @@
 # drop lab
 
-Prototype. Open index.html.
+prototype
